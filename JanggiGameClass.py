@@ -1,1555 +1,240 @@
 # Author: Matthew DeMichele
-# Date: Last Updated 6 February 2025
-# Description: This program contains the class definition for a game of Janggi.
+# Description: The rules of Janggi (Korean chess).
+"""Rules engine for Janggi.
+
+Squares are named by column and row, 'a1' to 'i10'. Red starts on rows 1 to 4, Blue on rows
+7 to 10, and Blue moves first. Inside the class a square is a (row, column) pair from (0, 0).
+"""
+
+ROWS, COLUMNS = 10, 9
+ORTHOGONAL = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+DIAGONAL = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+FORWARD = {"R": 1, "B": -1}
+PLAYERS = {"red": "R", "blue": "B"}
+
+# The marked diagonals join each palace's center to its four corners, and nothing else.
+PALACE_CENTERS = [(1, 4), (8, 4)]
+PALACE = {(row + dr, col + dc) for row, col in PALACE_CENTERS for dr in (-1, 0, 1) for dc in (-1, 0, 1)}
+PALACE_CORNERS = {(row + dr, col + dc) for row, col in PALACE_CENTERS for dr, dc in DIAGONAL}
+
+LETTERS = {"General": "G", "Guard": "A", "Elephant": "E", "Horse": "H",
+           "Chariot": "R", "Cannon": "C", "Soldier": "S"}
+
+
+def to_square(name):
+    """'a10' -> (9, 0). Returns None if there is no such square."""
+    column, row = name[:1], name[1:]
+    if column and column in "abcdefghi" and row in {str(n) for n in range(1, ROWS + 1)}:
+        return int(row) - 1, "abcdefghi".index(column)
+    return None
+
+
+def to_name(square):
+    """(9, 0) -> 'a10'"""
+    return "abcdefghi"[square[1]] + str(square[0] + 1)
+
+
+def on_board(square):
+    return 0 <= square[0] < ROWS and 0 <= square[1] < COLUMNS
+
+
+def step(square, direction, count=1):
+    return square[0] + direction[0] * count, square[1] + direction[1] * count
+
+
+def lines_from(square):
+    """The directions a piece standing here may move along: straight, plus any palace diagonal."""
+    lines = list(ORTHOGONAL)
+    if square in PALACE_CENTERS or square in PALACE_CORNERS:
+        lines += [d for d in DIAGONAL if step(square, d) in PALACE]
+    return lines
+
 
 class JanggiGame:
-    """class defines the Janggi Board Game"""
-    
+    """A game of Janggi: the board, whose turn it is, and whether anyone has won."""
+
     def __init__(self):
-        """initializes class instances"""
+        """Sets up the starting position."""
         self._state = "UNFINISHED"
-        self._board = [
-                        [["a1","R","Chariot1"],["b1","R","Elephant1"],["c1","R","Horse1"],["d1","R","Guard1"],["e1",""],["f1","R","Guard2"],["g1","R","Elephant2"],["h1","R","Horse2"],["i1","R","Chariot2"]],
-                        [["a2","",""],["b2","",""],["c2","",""],["d2","",""],["e2","R","General"],["f2","",""],["g2","",""],["h2","",""],["i2","",""]],
-                        [["a3","",""],["b3","R","Cannon1"],["c3","",""],["d3","",""],["e3","",""],["f3","",""],["g3","",""],["h3","R","Cannon2"],["i3","",""]],
-                        [["a4","R","Soldier1"],["b4","",""],["c4","R","Soldier2"],["d4","",""],["e4","R","Soldier3"],["f4","",""],["g4","R","Soldier4"],["h4","",""],["i4","R","Soldier5"]],
-                        [["a5","",""],["b5","",""],["c5","",""],["d5","",""],["e5","",""],["f5","",""],["g5","",""],["h5","",""],["i5","",""]],
-                        [["a6","",""],["b6","",""],["c6","",""],["d6","",""],["e6","",""],["f6","",""],["g6","",""],["h6","",""],["i6","",""]],
-                        [["a7","B","Soldier1"],["b7","",""],["c7","B","Soldier2"],["d7","",""],["e7","B","Soldier3"],["f7","",""],["g7","B","Soldier4"],["h7","",""],["i7","B","Soldier5"]],
-                        [["a8","",""],["b8","B","Cannon1"],["c8","",""],["d8","",""],["e8","",""],["f8","",""],["g8","",""],["h8","B","Cannon2"],["i8","",""]],
-                        [["a9","",""],["b9","",""],["c9","",""],["d9","",""],["e9","B","General"],["f9","",""],["g9","",""],["h9","",""],["i9","",""]],
-                        [["a10","B","Chariot1"],["b10","B","Elephant1"],["c10","B","Horse1"],["d10","B","Guard1"],["e10","", ""],["f10","B","Guard2"],["g10","B","Horse2"],["h10","B","Elephant2"],["i10","B","Chariot2"]]
-                      ]
         self._turn = "B"
-        self._move_translator = {'a1':[0,0],'b1':[0,1],'c1':[0,2],'d1':[0,3],'e1':[0,4],'f1':[0,5],'g1':[0,6],'h1':[0,7],'i1':[0,8],
-                                 'a2':[1,0],'b2':[1,1],'c2':[1,2],'d2':[1,3],'e2':[1,4],'f2':[1,5],'g2':[1,6],'h2':[1,7],'i2':[1,8],
-                                 'a3':[2,0],'b3':[2,1],'c3':[2,2],'d3':[2,3],'e3':[2,4],'f3':[2,5],'g3':[2,6],'h3':[2,7],'i3':[2,8],
-                                 'a4':[3,0],'b4':[3,1],'c4':[3,2],'d4':[3,3],'e4':[3,4],'f4':[3,5],'g4':[3,6],'h4':[3,7],'i4':[3,8],
-                                 'a5':[4,0],'b5':[4,1],'c5':[4,2],'d5':[4,3],'e5':[4,4],'f5':[4,5],'g5':[4,6],'h5':[4,7],'i5':[4,8],
-                                 'a6':[5,0],'b6':[5,1],'c6':[5,2],'d6':[5,3],'e6':[5,4],'f6':[5,5],'g6':[5,6],'h6':[5,7],'i6':[5,8],
-                                 'a7':[6,0],'b7':[6,1],'c7':[6,2],'d7':[6,3],'e7':[6,4],'f7':[6,5],'g7':[6,6],'h7':[6,7],'i7':[6,8],
-                                 'a8':[7,0],'b8':[7,1],'c8':[7,2],'d8':[7,3],'e8':[7,4],'f8':[7,5],'g8':[7,6],'h8':[7,7],'i8':[7,8],
-                                 'a9':[8,0],'b9':[8,1],'c9':[8,2],'d9':[8,3],'e9':[8,4],'f9':[8,5],'g9':[8,6],'h9':[8,7],'i9':[8,8],
-                                 'a10':[9,0],'b10':[9,1],'c10':[9,2],'d10':[9,3],'e10':[9,4],'f10':[9,5],'g10':[9,6],'h10':[9,7],'i10':[9,8]
-                                 }
-        self._piece_tracker_red = [[1,4], [0,3], [0,5], [0,0], [0,8], [0,1], [0,6], [0,2], [0,7], [3,0], [3,2], [3,4], [3,6], [3,8]]
-        self._piece_tracker_translator = {'General': 0, 'Guard1': 1, 'Guard2': 2, 'Chariot1': 3, 'Chariot2': 4, 'Elephant1': 5, 'Elephant2': 6, 'Horse1': 7, 'Horse2': 8, 'Soldier1': 9, 'Soldier2': 10, 'Soldier3': 11, 'Soldier4': 12, 'Soldier5': 13}
-        self._piece_tracker_blue = [[8,4], [9,3], [9,5], [9,0], [9,8], [9,1], [9,6], [9,2], [9,7], [6,0], [6,2], [6,4], [6,6], [6,8]]
-        self._piece_tracker_translator = {'General': 0, 'Guard1': 1, 'Guard2': 2, 'Chariot1': 3, 'Chariot2': 4, 'Elephant1': 5, 'Elephant2': 6, 'Horse1': 7, 'Horse2': 8, 'Soldier1': 9, 'Soldier2': 10, 'Soldier3': 11, 'Soldier4': 12, 'Soldier5': 13}
+        self._board = {}  # (row, column) -> (player, piece)
+        red = ["Chariot", "Elephant", "Horse", "Guard", None, "Guard", "Elephant", "Horse", "Chariot"]
+        blue = ["Chariot", "Elephant", "Horse", "Guard", None, "Guard", "Horse", "Elephant", "Chariot"]
+        for player, back_row, back, general, cannons, soldiers in (
+                ("R", red, 0, 1, 2, 3), ("B", blue, 9, 8, 7, 6)):
+            for col, piece in enumerate(back_row):
+                if piece:
+                    self._board[back, col] = (player, piece)
+            self._board[general, 4] = (player, "General")
+            for col in (1, 7):
+                self._board[cannons, col] = (player, "Cannon")
+            for col in range(0, COLUMNS, 2):
+                self._board[soldiers, col] = (player, "Soldier")
 
-    def update_game_state(self):
-        """Updates game state depending on current state of the board"""
-        # Get current location of red general 
-        rg = self._piece_tracker_red[0]
-        
-        # Get current location of blue general 
-        bg = self._piece_tracker_blue[0]
-       
-        # Determine all legal moves for red general from a list of possible moves
-        red_possible_moves = [
-                                [rg[0], rg[1]], # current location
-                                [rg[0] - 1, rg[1]], # up
-                                [rg[0] + 1, rg[1]], # down
-                                [rg[0], rg[1] + 1], # right
-                                [rg[0], rg[1] - 1], # left
-                                [rg[0] - 1, rg[1] + 1], # up + right
-                                [rg[0] - 1, rg[1] - 1], # up + left
-                                [rg[0] + 1, rg[1] + 1], # down + right
-                                [rg[0] + 1, rg[1] - 1]  # down + left
-                             ]
+    # ---------- playing ----------
 
-        # legal moves
-        rg_legal_moves = []
-        for move in red_possible_moves:
-            # check if move is legal
-            legal = self.is_legal(rg, move)
-            if legal == True:
-                rg_legal_moves.append(move)
-        # print("Red General Legal Moves:")
-        # print(rg_legal_moves)
-        
-        # Determine all legal moves for blue general from a list of possible moves
-        blue_possible_moves = [
-                                [bg[0], bg[1]], # current location
-                                [bg[0] - 1, bg[1]], # up
-                                [bg[0] + 1, bg[1]], # down
-                                [bg[0], bg[1] + 1], # right
-                                [bg[0], bg[1] - 1], # left
-                                [bg[0] - 1, bg[1] + 1], # up + right
-                                [bg[0] - 1, bg[1] - 1], # up + left
-                                [bg[0] + 1, bg[1] + 1], # down + right
-                                [bg[0] + 1, bg[1] - 1]  # down + left
-                             ]
-        
-        # legal moves
-        bg_legal_moves = []
-        for move in blue_possible_moves:
-            # check if move is legal
-            legal = self.is_legal(bg, move)
-            if (legal == True):
-                bg_legal_moves.append(move)
-        
-        # print("Blue General Legal Moves")
-        # print(bg_legal_moves)
-        
-        # Go through current location and through each legal move for red general and determine if all of those moves put the general in check. If every move puts general in check, set game state to "BLUE_WON"
-        # To get if general is in check at any of the legal locations, iterate through each legal general move. For each legal general move, iterate through each opponent piece and see if the piece can legally capture the general.
-        # If an opponent's piece can capture the general, then it is in check.
-        # If not_check list is empty, then the general is in checkmate at the opposing player has won.
-        # Update game's state to "BLUE_WON"
-        not_check = []
-        for move in rg_legal_moves:
-            verdict = False 
-            # Go through every piece on blue team 
-            for piece in self._piece_tracker_blue:
-                if self.is_legal(piece, move) == True:
-                    verdict = True
-                    
-            if verdict == False:
-                not_check.append(move)
-                
-        # print("Red General can move here: ")
-        # print(not_check)
-        if len(not_check) == 0:
-            self._state = "BLUE_WON"
-        
-         # Go through current location and through each legal move for red general and determine if all of those moves put the general in check. If every move puts general in check, set game state to "BLUE_WON"
-        # To get if general is in check at any of the legal locations, iterate through each legal general move. For each legal general move, iterate through each opponent piece and see if the piece can legally capture the general.
-        # If an opponent's piece can capture the general, then it is in check.
-        # If not_check list is empty, then the general is in checkmate at the opposing player has won.
-        # update game's state to "RED_WON"
-        not_check = []
-        for move in bg_legal_moves:
-            verdict = False 
-            for piece in self._piece_tracker_red:
-                if self.is_legal(piece, move) == True:
-                    verdict = True
-            
-            if verdict == False:
-                not_check.append(move)
-                    
-        # print("Blue General can move here:")
-        # print(not_check)
-        if len(not_check) == 0:
-            self._state = "RED_WON"
-        
-        # If neither general is in check, set game state to "UNFINISHED"
-        self._state = "UNFINISHED"
-        
     def get_game_state(self):
-        """returns a value depending on the game state"""
+        """Returns 'UNFINISHED', 'RED_WON', 'BLUE_WON' or 'DRAW'."""
         return self._state
-        
+
+    def get_turn(self):
+        """Returns 'red' or 'blue'."""
+        return "red" if self._turn == "R" else "blue"
+
+    def get_piece(self, name):
+        """Returns ('red' or 'blue', piece) for a square, or None if it is empty."""
+        piece = self._board.get(to_square(name))
+        return piece and ("red" if piece[0] == "R" else "blue", piece[1])
+
     def is_in_check(self, player):
-        """Returns True if a player's general is in check, but False otherwise"""
-        # First, determine the current position of the player's general 
-        if player == 'red':
-            red_general = self._piece_tracker_red[0]
-            # Second, determine if any of opponent's pieces can legally take the general at its current position
-            # for piece in opposing piece tracker, check if (move_from: piece current location) to (move_to: general current location) is legal
-            # If so, then General is in check and the method returns True
-            for piece in self._piece_tracker_blue:
-                verdict = self.is_legal(piece, red_general)
-                if verdict == True:
-                    return True
+        """Returns True if the general of 'red' or 'blue' could be captured next move."""
+        return self._in_check(PLAYERS[player])
 
-        if player == 'blue':
-            blue_general = self._piece_tracker_blue[0]
-            
-            # Second, determine if any of opponent's pieces can legally take the general at its current position
-            # for piece in opposing piece tracker, check if (move_from: piece current location) to (move_to: general current location) is legal
-            # If so, then General is in check and the method returns True
-            for piece in self._piece_tracker_red:
-                verdict = self.is_legal(piece, blue_general)
-                if verdict == True:
-                    return True 
+    def legal_moves(self):
+        """Returns every (from, to) the current player can make. Passing is not included."""
+        if self._state != "UNFINISHED":
+            return []
+        return [(to_name(a), to_name(b)) for a, b in self._legal_moves(self._turn)]
 
-        return False
-             
+    def can_pass(self):
+        """A player may pass at any time except when in check."""
+        return self._state == "UNFINISHED" and not self._in_check(self._turn)
+
     def make_move(self, move_from, move_to):
-        """Allows player to make a move and updates game's state"""
-        # PRELIMINARY CHECK: Check if the player is passing turn. Check if move_from equals move_to.
-        # If so, simply switch turns. Return True
-        if move_from[0] == move_to[0] and move_from[1] == move_to[1]:
-            # Switch Turns
-            if self._turn == "B":
-                self._turn = "R"
-            else:
-                self._turn = "B"
+        """Makes a move and returns True, or returns False and changes nothing if it is illegal.
 
-            # End Turn 
-            return True
-        
-        # First, translate move_from into usable reference
-        # board format: board[i][j], i is the row, j is the column
-        board_from = self._move_translator[move_from]
-        board_to   = self._move_translator[move_to]
-
-        
-        # CHECK 1: Check if move_from space is empty, if so return False
-        # self._board[board[0]][board[1]][1] references the color (i.e. 'R' or 'B')
-        if self._board[board_from[0]][board_from[1]][1] == "":
-            print("There's no piece there, dude!")
+        Moving to the same square passes the turn."""
+        start, end = to_square(move_from), to_square(move_to)
+        if self._state != "UNFINISHED" or start is None or end is None:
             return False
-        
-        # CHECK 2: Check if move_from piece belongs to player making the move, return False if not 
-        # self._board[board[0]][board[1]][1] references the color (i.e. 'R' or 'B')
-        if self._turn != self._board[board_from[0]][board_from[1]][1]:
-            print("It's " + self._turn + " team's turn")
-            return False
-        
-        # CHECK 3: check if move_to piece also belongs to player making the move, if so return False
-        if self._turn == self._board[board_to[0]][board_to[1]][1]:
-            print("Another one of your pieces is already there!")
-            return False
-            
-        # CHECK 4: check if move is legal. If move is not legal, return False 
-        legal_move = self.is_legal(board_from, board_to) 
-        if legal_move == False: 
-            return False
-        
-        # CHECK 5: check if the game has already been won 
-        if self._state == "FINISHED":
-            print("The game's already over, sorry!")
-            return False
-            
-        # If everything checks out, make move, remove captured piece, update game state, update turn, return True
-        # Make move and remove capture piece
-        player = self._board[board_from[0]][board_from[1]][1]
-        piece  = self._board[board_from[0]][board_from[1]][2]
-        self._board[board_to[0]][board_to[1]][1] = player       # New Space: replace player 
-        self._board[board_to[0]][board_to[1]][2] = piece        # New Space: replace piece
-        
-        self._board[board_from[0]][board_from[1]][1] = ""       # Old Space: replace player
-        self._board[board_from[0]][board_from[1]][2] = ""       # Old Space: replace player
-        
-        # update game state: Check if opposing player's general is in checkmate. 
-        self.update_game_state()
-        
-        # update turn
-        if self._turn == "B":
-            self._turn = "R"
+        facing_before = self._generals_facing()
+        if start == end:
+            if not self.can_pass():
+                return False
         else:
-            self._turn = "B" 
-        
-        # return True 
+            piece = self._board.get(start)
+            if piece is None or piece[0] != self._turn or end not in self._targets(start):
+                return False
+            if not self._is_safe(start, end):
+                return False
+            self._board[end] = self._board.pop(start)
+        self._turn = self._other(self._turn)
+        self._update_state(facing_before)
         return True
-            
-    def in_palace(self, location):
-        """Checks if a piece is in a palace, either its own or opposing palace"""
-        # Check if location matches a red_palace space. If match found, return True 
-        red_palace = [[0,3], [0,4], [0,5], [1,3], [1,4], [1,5], [2,3], [2,4], [2,5]]
-        for space in red_palace:
-            if location[0] == space[0] and location[1] == space[1]:
-                return True
-        
-        # Checks if location matches a blue_palace space. If match found, return False
-        blue_palace = [[9,3], [9,4], [9,5], [8,3], [8,4], [8,5], [7,3], [7,4], [7,5]]
-        for space in blue_palace:
-            if location[0] == space[0] and location[1] == space[1]:
-                return True
-                
-        # If no matches found, it's not in a palace, return false
-        return False     
-        
-    def is_legal(self, move_from, move_to):
-        """Returns True if a move is legal, False otherwise"""
-        # First, determine the type of piece and the player 
-        player = self._board[move_from[0]][move_from[1]][1]
-        piece = self._board[move_from[0]][move_from[1]][2]
-        
-        if (piece == "Guard1") or (piece == "Guard2"): 
-            answer = self.guard(move_from, move_to, player)
-            return answer 
-        
-        if (piece == "Horse1") or (piece == "Horse2"):
-            answer = self.horse(move_from, move_to, player)
-            return answer 
 
-        if (piece == "Elephant1") or (piece == "Elephant2"):
-           answer = self.elephant(move_from, move_to, player)
-           return answer 
-            
-        if (piece == "Chariot1") or (piece == "Chariot2"):
-            answer = self.chariot(move_from, move_to, player)
-            return answer 
-            
-        if (piece == "Cannon1") or (piece == "Cannon2"):
-            answer = self.cannon(move_from, move_to, player)
-            return answer 
-            
-        if (piece == "Soldier1") or (piece == "Soldier2") or (piece == "Soldier3") or (piece == "Soldier4"):
-           answer = self.soldier(move_from, move_to, player)
-           return answer 
-            
-        if (piece == "General"):
-            answer = self.general(move_from, move_to, player)
-            return answer
-        
-    # Guard Pieces: moves one step per turn along marked lines ONLY in the palace.
-    def guard(self, move_from, move_to, player):
-        """Returns True if guard move is legal, false otherwise"""
-        # list of all possible moves based on piece type and board state 
-        possible_moves = []
-        
-        # Add all possible moves into possible_moves list 
-        if player == "R":
-            # 01. move forward one step
-            move_location = [move_from[0] + 1, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move forward one step: Check if move is in palace and a red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-                
-            # 02. move backwards one step
-            move_location = [move_from[0] - 1, move_from[1]]
-            # Catch list index out of range errors
-            if move_location[0] > 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # Move one step backwards if move is in palace and a red piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "R":
-                    possible_moves.append(move_location)
-                    
-            # 03. move right one step
-            move_location = [move_from[0], move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move one step right if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-            
-            # 04. move left one step
-            move_location = [move_from[0], move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move left one step if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-                
-            # 05. move diagonally up-right
-            move_location = [move_from[0] + 1, move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up-right if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value != "R":
-                possible_moves.append(move_location)
-                
-            # 06. move diagonally up-left
-            move_location = [move_from[0] + 1, move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up-left if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
+    # ---------- rules ----------
 
-            # 07. move diagonally down-right
-            move_location = [move_from[0] - 1, move_from[1] + 1]
-            if move_location[0] > 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # move up-left if move is in palace and red piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "R":
-                    possible_moves.append(move_location)
+    @staticmethod
+    def _other(player):
+        return "R" if player == "B" else "B"
 
-            # 08. move diagonally down-left
-            move_location = [move_from[0] - 1, move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up-left if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-                            
+    def _update_state(self, facing_before):
+        """Checkmate wins. Generals left facing each other for a full turn is a draw (bikjang)."""
+        if self._in_check(self._turn) and not self._legal_moves(self._turn):
+            self._state = "RED_WON" if self._turn == "B" else "BLUE_WON"
+        elif facing_before and self._generals_facing():
+            self._state = "DRAW"
+
+    def _find_general(self, player):
+        return next(sq for sq, piece in self._board.items() if piece == (player, "General"))
+
+    def _generals_facing(self):
+        """True if the generals share a column with nothing between them."""
+        red, blue = self._find_general("R"), self._find_general("B")
+        return red[1] == blue[1] and not any((row, red[1]) in self._board for row in range(red[0] + 1, blue[0]))
+
+    def _in_check(self, player):
+        general = self._find_general(player)
+        return any(general in self._targets(sq) for sq, piece in list(self._board.items()) if piece[0] != player)
+
+    def _is_safe(self, start, end):
+        """True if a move does not leave the mover's own general in check."""
+        player, captured = self._board[start][0], self._board.get(end)
+        self._board[end] = self._board.pop(start)
+        safe = not self._in_check(player)
+        self._board[start] = self._board.pop(end)
+        if captured:
+            self._board[end] = captured
+        return safe
+
+    def _legal_moves(self, player):
+        return [(start, end) for start in [sq for sq, piece in self._board.items() if piece[0] == player]
+                for end in self._targets(start) if self._is_safe(start, end)]
+
+    def _targets(self, start):
+        """Squares the piece on `start` can reach, ignoring whether that exposes its general."""
+        player, piece = self._board[start]
+        if piece in ("General", "Guard"):
+            reach = [step(start, d) for d in lines_from(start) if step(start, d) in PALACE]
+        elif piece == "Soldier":
+            backward = -FORWARD[player]
+            reach = [step(start, d) for d in lines_from(start) if d[0] != backward]
+        elif piece == "Horse":
+            reach = self._leaps(start, diagonal_steps=1)
+        elif piece == "Elephant":
+            reach = self._leaps(start, diagonal_steps=2)
+        elif piece == "Chariot":
+            reach = self._slides(start)
         else:
-            # 01. move forward one step
-            move_location = [move_from[0] - 1, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move forward one step: Check if move is in palace and a blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-                
-            # 02. move backwards one step
-            move_location = [move_from[0] + 1, move_from[1]]
-            # Catch list index out of range errors
-            if move_location[0] < 9:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # Move one step backwards if move is in palace and blue piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "B":
-                    possible_moves.append(move_location)
-            
-            # 03. move right one step
-            move_location = [move_from[0], move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move one step right if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-                
-            # 04. move left one step
-            move_location = [move_from[0], move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move left one step if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-                
-            # 05. move diagonally up-right
-            move_location = [move_from[0] - 1, move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up right if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-                
-            # 06. move diagonally up-left
-            move_location = [move_from[0] - 1, move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up left if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-                    
-            # 07. move diagonally down-right
-            move_location = [move_from[0] + 1, move_from[1] + 1]
-            # Check if move is within range
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # move up left if move is in palace and blue piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "B":
-                    possible_moves.append(move_location)
-            
-            # 08. move diagonally down-left
-            move_location = [move_from[0] + 1, move_from[1] - 1]
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # move up left if move is in palace and blue piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "B":
-                    possible_moves.append(move_location)
-        
-        # compare move_to index to possible moves list. If there's a match, return True. 
-        for move in possible_moves:
-            if move_to == move:
-                return True
-        # If no match was found, move was not legal, return False
-        return False  
-    
-    # Horse Piece: moves one step orthogonally then one step diagonally outward. No jumping, can be blocked.
-    def horse(self, move_from, move_to, player):
-        """Returns true if horse move is legal, false otherwise"""
-        possible_moves = []
-        
-        # Add all possible moves into possible_moves list 
-        if player == "R":
-            # 01. STEP UP
-            step_forward = []
-            move_location = [move_from[0] + 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_forward = move_location
+            reach = self._cannon_jumps(start)
+        return [sq for sq in reach if on_board(sq) and self._board.get(sq, " ")[0] != player]
 
-            # Now move diagonally right-left from step_forward 
-            # up-right
-            move_location = [step_forward[0] + 1, step_forward[1] + 1]
-            # Check if off board
-            if move_location[1] < 9:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "R":
-                    possible_moves.append(move_location)
+    def _leaps(self, start, diagonal_steps):
+        """Horse and elephant: one step straight, then diagonally outward. Any piece on the way blocks."""
+        reach = []
+        for d in ORTHOGONAL:
+            first = step(start, d)
+            for out in DIAGONAL:
+                if d[0] not in (0, out[0]) or d[1] not in (0, out[1]):
+                    continue  # that diagonal turns back
+                path = [first] + [step(first, out, n) for n in range(1, diagonal_steps)]
+                if not any(sq in self._board for sq in path):
+                    reach.append(step(first, out, diagonal_steps))
+        return reach
 
-            # up-left
-            move_location = [step_forward[0] + 1, step_forward[1] - 1]
-            # Check if off board
-            if move_location[1] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "R":
-                    possible_moves.append(move_location)
+    def _ray(self, start, direction):
+        """Squares from `start` in a line, to the edge of the board or the end of the palace diagonal."""
+        square = step(start, direction)
+        while on_board(square) and (0 in direction or square in PALACE):
+            yield square
+            square = step(square, direction)
 
-            # 02. STEP DOWN
-            step_down = []
-            move_location = [move_from[0] - 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_down = move_location
-            
-            # Now move diagonally from step_down
-            # down-right
-            if step_down != []:
-                move_location = [step_down[0] - 1, step_down[1] + 1]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
+    def _slides(self, start):
+        """Chariot: any distance along a line until something is in the way."""
+        reach = []
+        for d in lines_from(start):
+            for square in self._ray(start, d):
+                reach.append(square)
+                if square in self._board:
+                    break
+        return reach
 
-            # down-left
-            if step_down != []:
-                move_location = [step_down[0] - 1, step_down[1] - 1]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
+    def _cannon_jumps(self, start):
+        """Cannon: must jump exactly one piece, and can neither jump nor capture another cannon."""
+        reach = []
+        for d in lines_from(start):
+            jumped = False
+            for square in self._ray(start, d):
+                piece = self._board.get(square)
+                if piece and piece[1] == "Cannon":
+                    break
+                if jumped:
+                    reach.append(square)
+                    if piece:
+                        break
+                elif piece:
+                    jumped = True
+        return reach
 
-            # 03. STEP LEFT
-            step_left = []
-            move_location = [move_from[0], move_from[1] - 1]
-            # Check for off the board moves
-            if move_location[0] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_left = move_location
+    # ---------- display ----------
 
-            # Now move diagonally up-down from step_left
-            # left-up
-            if step_left != []:
-                move_location = [step_left[0] + 1, step_left[1] - 1]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # left-down
-            if step_left != []:
-                move_location = [step_left[0] - 1, step_left[1] - 1]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # 04. STEP RIGHT
-            step_right = []
-            move_location = [move_from[0], move_from[1] + 1]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_right = move_location
-
-            # Now move diagonally up-down from step_right
-            # right-up
-            if step_right != []:
-                move_location = [step_right[0] + 1, step_right[1] + 1]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # right-down
-            if step_right != []:
-                move_location = [step_right[0] - 1, step_right[1] + 1]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-                    
-        else:
-            # 01: STEP UP
-            move_location = [move_from[0] - 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] > 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_forward = move_location
-
-            # Now move diagonally right-left from step_forward 
-            # up-right
-            move_location = [step_forward[0] - 1, step_forward[1] + 1]
-            # Check if off board
-            if move_location[1] < 9:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "B":
-                    possible_moves.append(move_location)
-
-            # up-left
-            move_location = [step_forward[0] - 1, step_forward[1] - 1]
-            # Check if off board
-            if move_location[1] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "B":
-                    possible_moves.append(move_location)
-
-            # 02: STEP DOWN
-            step_down = None
-            move_location = [move_from[0] + 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_down = move_location
-            
-            # Now move diagonally from step_down
-            # down-right
-            if step_down != None:
-                move_location = [step_down[0] + 1, step_down[1] + 1]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # down-left
-            if step_down != None:
-                move_location = [step_down[0] + 1, step_down[1] - 1]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # STEP LEFT:
-            step_left = []
-            move_location = [move_from[0], move_from[1] - 1]
-            # Check for off the board moves
-            if move_location[0] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_left = move_location
-
-            # Now move diagonally up-down from step_left
-            # left-up
-            if step_left != []:
-                move_location = [step_left[0] - 1, step_left[1] - 1]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # left-down
-            if step_left != []:
-                move_location = [step_left[0] + 1, step_left[1] - 1]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # STEP RIGHT:
-            step_right = []
-            move_location = [move_from[0], move_from[1] + 1]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_right = move_location
-
-
-            # Now move diagonally up-down from step_right
-            # right-up
-            if step_right != []:
-                move_location = [step_right[0] - 1, step_right[1] + 1]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # right-down
-            if step_right != []:
-                move_location = [step_right[0] + 1, step_right[1] + 1]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-         
-        # If there's a possible move, return True. False otherwise 
-        for move in possible_moves:
-            if move_to == move:
-                return True
-        # If no match was found, move was not legal, return False
-        return False  
-    
-    # Elephant Piece: moves one step orthogonally then two steps diagonally outward. No jumping, can be blocked.
-    def elephant(self, move_from, move_to, player):
-        """Returns true if elephant move is legal, false otherwise"""
-        possible_moves = []
-        
-        if player == "R":
-            # 01. STEP UP
-            step_forward = []
-            move_location = [move_from[0] + 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_forward = move_location
-
-            # Now move diagonally right-left from step_forward 
-            # up-right
-            move_location = [step_forward[0] + 2, step_forward[1] + 2]
-            # Check if off board
-            if move_location[1] < 9:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "R":
-                    possible_moves.append(move_location)
-
-            # up-left
-            move_location = [step_forward[0] + 2, step_forward[1] - 2]
-            # Check if off board
-            if move_location[1] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "R":
-                    possible_moves.append(move_location)
-
-            # 02. STEP DOWN
-            step_down = []
-            move_location = [move_from[0] - 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_down = move_location
-            
-            # Now move diagonally from step_down
-            # down-right
-            if step_down != []:
-                move_location = [step_down[0] - 2, step_down[1] + 2]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # down-left
-            if step_down != []:
-                move_location = [step_down[0] - 2, step_down[1] - 2]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # 03. STEP LEFT
-            step_left = []
-            move_location = [move_from[0], move_from[1] - 1]
-            # Check for off the board moves
-            if move_location[0] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_left = move_location
-
-            # Now move diagonally up-down from step_left
-            # left-up
-            if step_left != []:
-                move_location = [step_left[0] + 2, step_left[1] - 2]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # left-down
-            if step_left != []:
-                move_location = [step_left[0] - 2, step_left[1] - 2]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # 04. STEP RIGHT
-            step_right = []
-            move_location = [move_from[0], move_from[1] + 1]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_right = move_location
-
-            # Now move diagonally up-down from step_right
-            # right-up
-            if step_right != []:
-                move_location = [step_right[0] + 2, step_right[1] + 2]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-
-            # right-down
-            if step_right != []:
-                move_location = [step_right[0] - 2, step_right[1] + 2]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "R":
-                        possible_moves.append(move_location)
-                    
-        else: 
-            # 01: STEP UP
-            move_location = [move_from[0] - 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] > 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_forward = move_location
-
-            # Now move diagonally right-left from step_forward 
-            # up-right
-            move_location = [step_forward[0] - 2, step_forward[1] + 2]
-            # Check if off board
-            if move_location[1] < 9:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "B":
-                    possible_moves.append(move_location)
-
-            # up-left
-            move_location = [step_forward[0] - 2, step_forward[1] - 2]
-            # Check if off board
-            if move_location[1] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] != "B":
-                    possible_moves.append(move_location)
-
-            # 02: STEP DOWN
-            step_down = None
-            move_location = [move_from[0] + 1, move_from[1]]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_down = move_location
-            
-            # Now move diagonally from step_down
-            # down-right
-            if step_down != None:
-                move_location = [step_down[0] + 2, step_down[1] + 2]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # down-left
-            if step_down != None:
-                move_location = [step_down[0] + 2, step_down[1] - 2]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # STEP LEFT:
-            step_left = []
-            move_location = [move_from[0], move_from[1] - 1]
-            # Check for off the board moves
-            if move_location[0] >= 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_left = move_location
-
-            # Now move diagonally up-down from step_left
-            # left-up
-            if step_left != []:
-                print(step_left)
-                move_location = [step_left[0] - 2, step_left[1] - 2]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # left-down
-            if step_left != []:
-                move_location = [step_left[0] + 2, step_left[1] - 2]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # STEP RIGHT:
-            step_right = []
-            move_location = [move_from[0], move_from[1] + 1]
-            # Check for off the board moves
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                if move_value[1] == "":
-                    step_right = move_location
-
-
-            # Now move diagonally up-down from step_right
-            # right-up
-            if step_right != []:
-                move_location = [step_right[0] - 2, step_right[1] + 2]
-                # Check if off board
-                if move_location[1] < 9:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-
-            # right-down
-            if step_right != []:
-                move_location = [step_right[0] + 2, step_right[1] + 2]
-                # Check if off board
-                if move_location[1] >= 0:
-                    move_value = self._board[move_location[0]][move_location[1]]
-                    if move_value[1] != "B":
-                        possible_moves.append(move_location)
-         
-            
-        # If there's a possible move, return True. False otherwise 
-        for move in possible_moves:
-            if move_to == move:
-                return True
-        # If no match was found, move was not legal, return False
-        return False  
-    
-    # Chariot Piece: moves in a straight line either horizontally or vertically. May move along diagonal lines inside either palace. 
-    def chariot(self, move_from, move_to, player):
-        """Returns true if chariot move is legal, false otherwise"""
-        possible_moves = []
-        
-        if player == "R":
-            # 01. Move Up 
-            steps = 1
-            move_location = [move_from[0] + steps, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_location[0] < 10 and move_value == "":
-                possible_moves.append(move_location)
-                steps += 1
-                move_location = [move_from[0] + steps, move_from[1]]
-                move_value = self._board[move_location[0]][move_location[1]]
-            if move_location[0] < 10 and move_value == "B":
-                possible_moves.append(move_location)
-            
-            # 02. Move Down 
-            steps = 1
-            move_location = [move_from[0] - steps, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_location[0] >= 0 and move_value == "":
-                possible_moves.append(move_location)
-                steps += 1
-                move_location = [move_from[0] - steps, move_from[1]]
-                move_value = self._board[move_location[0]][move_location[1]]
-            if move_location[0] >= 0 and move_value == "B":
-                possible_moves.append(move_location)
-                
-            # 03. Move Left
-            steps = 1
-            move_location = [move_from[0], move_from[1] - steps]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_location[1] >= 0 and move_value == "":
-                possible_moves.append(move_location)
-                steps += 1
-                move_location = [move_from[0], move_from[1] - steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-            if move_location[1] >= 0 and move_value == "B":
-                possible_moves.append(move_location)
-                
-            # 04. Move Right 
-            steps = 1
-            if move_from[1] + steps < 9:
-                move_location = [move_from[0], move_from[1] + steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while move_location[1] < 9 and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0], move_from[1] + steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if move_location[1] < 10 and move_value == "B":
-                    possible_moves.append(move_location)
-            
-            if self.in_palace(move_from) == True:
-                # 05. Move up-right 
-                steps = 1
-                move_location = [move_from[0] + steps, move_from[1] + steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] + steps, move_from[1] + steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "B":
-                    possible_moves.append(move_location)
-                    
-                # 06. Move up-left 
-                steps = 1
-                move_location = [move_from[0] + steps, move_from[1] - steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] + steps, move_from[1] - steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "B":
-                    possible_moves.append(move_location)
-                    
-                # 07. Move down-right 
-                steps = 1
-                move_location = [move_from[0] - steps, move_from[1] + steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] - steps, move_from[1] + steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "B":
-                    possible_moves.append(move_location)
-                    
-                # 08. Move down-left 
-                steps = 1
-                move_location = [move_from[0] - steps, move_from[1] - steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] - steps, move_from[1] - steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "B":
-                    possible_moves.append(move_location)
-                
-        else: 
-            # 01. Move Up 
-            steps = 1
-            move_location = [move_from[0] - steps, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_location[0] >= 0 and move_value == "":
-                possible_moves.append(move_location)
-                steps += 1
-                move_location = [move_from[0] - steps, move_from[1]]
-                move_value = self._board[move_location[0]][move_location[1]]
-            if move_location[0] >= 0 and move_value == "R":
-                possible_moves.append(move_location)
-            
-            # 02. Move Down 
-            steps = 1
-            if move_from[0] + steps < 10:
-                move_location = [move_from[0] + steps, move_from[1]]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while move_location[0] < 10 and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] + steps, move_from[1]]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if move_location[0] < 10 and move_value == "R":
-                    possible_moves.append(move_location)
-                
-            # 03. Move Left
-            if move_from[0] - steps >= 0:
-                steps = 1
-                move_location = [move_from[0], move_from[1] - steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while move_location[1] >= 0 and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0], move_from[1] - steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if move_location[1] >= 0 and move_value == "R":
-                    possible_moves.append(move_location)
-                
-            # 04. Move Right 
-            steps = 1
-            if move_from[0] + steps < 10:
-                move_location = [move_from[0], move_from[1] + steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while move_location[1] < 10 and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0], move_from[1] + steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if move_location[1] < 10 and move_value == "R":
-                    possible_moves.append(move_location)
-            
-            if self.in_palace(move_from) == True:
-                # 05. Move up-right 
-                steps = 1
-                move_location = [move_from[0] - steps, move_from[1] + steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] - steps, move_from[1] + steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "R":
-                    possible_moves.append(move_location)
-                    
-                # 06. Move up-left 
-                steps = 1
-                move_location = [move_from[0] - steps, move_from[1] - steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] - steps, move_from[1] - steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "R":
-                    possible_moves.append(move_location)
-                    
-                # 07. Move down-right 
-                steps = 1
-                move_location = [move_from[0] + steps, move_from[1] + steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] + steps, move_from[1] + steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "R":
-                    possible_moves.append(move_location)
-                    
-                # 08. Move down-left 
-                steps = 1
-                move_location = [move_from[0] + steps, move_from[1] - steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-                while self.in_palace(move_location) == True and move_value == "":
-                    possible_moves.append(move_location)
-                    steps += 1
-                    move_location = [move_from[0] + steps, move_from[1] - steps]
-                    move_value = self._board[move_location[0]][move_location[1]]
-                if self.in_palace(move_location) == True and move_value == "R":
-                    possible_moves.append(move_location)
-            
-        # If there's a possible move, return True. False otherwise 
-        for move in possible_moves:
-            if move_to == move:
-                return True
-        # If no match was found, move was not legal, return False
-        return False  
-    
-    # Cannon Piece: moves by jumping over exactly one piece. May move or capture diagonally along diagonal lines in either palace, provided there is an intervening piece in the center.
-    def cannon(self, move_from, move_to, player):
-        """Returns true if cannon move is legal, false otherwise"""
-        possible_moves = []
-        
-        if player == "R":
-            # 01. Move Up 
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = [move_from[0] + steps, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_location[0] < 9:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and move_value[1] != "R":
-                    capture = move_value[2]
-                    possible_moves.append(move_location)
-                    
-                if jump_piece != "" and move_value[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_value[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = [move_from[0] + steps, move_from[1]]
-                move_value = self._board[move_location[0]][move_location[1]]
-            
-            # 02. Move Down 
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = [move_from[0] - steps, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_location[0] > 0:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and move_value[1] != "R":
-                    capture = move_value[2]
-                    possible_moves.append(move_location)
-                    
-                # Check for valid moves (non-captures)
-                if jump_piece != "" and move_value[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_value[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = [move_from[0] - steps, move_from[1]]
-                move_value = self._board[move_location[0]][move_location[1]]
-            
-            # 03. Move Left
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = [move_from[0], move_from[1] - steps]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_location[1] > 0:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and move_value[1] != "R":
-                    capture = move_value[2]
-                    possible_moves.append(move_location)
-                    
-                # Check for valid moves (non-captures)
-                if jump_piece != "" and move_value[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_value[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = [move_from[0], move_from[1] - steps] 
-                move_value = self._board[move_location[0]][move_location[1]]
-            
-            # 04. Move Right 
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = [move_from[0], move_from[1] + steps]
-            move_value = self._board[move_location[0]][move_location[1]]
-            while move_from[1] + steps < 8:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and move_lvalue[1] != "R":
-                    capture = move_value[2]
-                    possible_moves.append(move_location)
-                    
-                # Check for valid moves (non-captures)
-                if jump_piece != "" and move_value[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_value[2] != "" and move_value[2] != "Cannon1" and move_value[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_value[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = [move_from[0], move_from[1] + steps]
-                move_value = self._board[move_location[0]][move_location[1]]
-            
-            # IN PALACE 
-            # 05. Move up-right 
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] + 2, move_from[1] + 2]) == True and self._board[1][4][2] != "":
-                    possible_moves.append([move_from[0] + 2, move_from[1] + 2])
-            
-            # 06. Move up-left 
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] + 2, move_from[1] - 2]) == True and self._board[1][4][2] != "":
-                    possible_moves.append([move_from[0] + 2, move_from[1] - 2])
-            
-            # 07. Down-right
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] - 2, move_from[1] + 2]) == True and self._board[1][4][2] != "":
-                    possible_moves.append([move_from[0] - 2, move_from[1] + 2]) 
-            
-            # 08. Down-left 
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] - 2, move_from[1] - 2]) == True and self._board[1][4][2] != "":
-                    possible_moves.append([move_from[0] - 2, move_from[1] - 2]) 
-        else: 
-            # 01. Move Up 
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = self._board[move_from[0] - steps][move_from[1]]
-            while move_from[0] - steps > 0:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and move_location[1] != "R":
-                    capture = move_location[2]
-                    possible_moves.append(move_location)
-                    
-                if jump_piece != "" and move_loction[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_location[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = self._board[move_from[0] - steps][move_from[1]]
-            
-            # 02. Move Down 
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = self._board[move_from[0] + steps][move_from[1]]
-            while move_from[0] + steps > 0:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and move_location[1] != "R":
-                    capture = move_location[2]
-                    possible_moves.append(move_location)
-                    
-                # Check for valid moves (non-captures)
-                if jump_piece != "" and move_loction[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_location[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = self._board[move_from[0] + steps][move_from[1]]
-            
-            # 03. Move Left
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = self._board[move_from[0]][move_from[1] - steps]
-            while move_from[1] - steps > 0:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and move_location[1] != "R":
-                    capture = move_location[2]
-                    possible_moves.append(move_location)
-                    
-                # Check for valid moves (non-captures)
-                if jump_piece != "" and move_loction[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_location[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = self._board[move_from[0]][move_from[1] - steps] 
-            
-            # 04. Move Right 
-            steps = 1
-            jump_piece = ""
-            capture = ""
-            move_location = self._board[move_from[0]][move_from[1] + steps]
-            while move_from[1] + steps < 8:
-                
-                # Check for valid moves (captures) 
-                if jump_piece != "" and capture == "" and move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and move_location[1] != "R":
-                    capture = move_location[2]
-                    possible_moves.append(move_location)
-                    
-                # Check for valid moves (non-captures)
-                if jump_piece != "" and move_loction[2] == "" and capture == "":
-                    possible_moves.append(move_location)
-                
-                # Set Jump Piece 
-                if move_location[2] != "" and move_location[2] != "Cannon1" and move_location[2] != "Cannon2" and jump_piece == "":
-                    jump_piece = move_location[2]
-                    
-                # Iterate to next space 
-                steps += 1
-                move_location = self._board[move_from[0]][move_from[1] + steps]
-            
-            # IN PALACE 
-            # 05. Move up-right 
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] - 2, move_from[1] + 2]) == True and self._board[8][4][2] != "":
-                    possible_moves.append([move_from[0] + 2, move_from[1] + 2])
-            
-            # 06. Move up-left 
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] - 2, move_from[1] - 2]) == True and self._board[8][4][2] != "":
-                    possible_moves.append([move_from[0] + 2, move_from[1] - 2])
-            
-            # 07. Down-right
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] + 2, move_from[1] + 2]) == True and self._board[8][4][2] != "":
-                    possible_moves.append([move_from[0] - 2, move_from[1] + 2]) 
-            
-            # 08. Down-left 
-            if self.in_palace(move_from) == True:
-                if self.in_palace([move_from[0] + 2, move_from[1] - 2]) == True and self._board[8][4][2] != "":
-                    possible_moves.append([move_from[0] - 2, move_from[1] - 2]) 
-            
-        # If there's a possible move, return True. False otherwise 
-        for move in possible_moves:
-            if move_to == move:
-                return True
-        # If no match was found, move was not legal, return False
-        return False  
-    
-    # Soldier Piece: moves one step forward or sideways. Once they reach the end of the board they may only move sideways. May move one point diagonally when within enemy palace. 
-    def soldier(self, move_from, move_to, player):
-        """Returns true if soldier move is legal, false otherwise"""
-        possible_moves = []
-        
-        if player == "R":
-            # 01. MOVE FORWARD ONE STEP
-            move_location = [move_from[0] + 1, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move forward one step: Check if red piece is not already there
-            if move_value[1] != "R":
-                possible_moves.append(move_location)
-            
-            # 02. MOVE RIGHT ONE STEP
-            move_location = [move_from[0], move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move one step right if red piece is not already there
-            if move_value[1] != "R":
-                possible_moves.append(move_location)
-
-            # 03. MOVE LEFT ONE STEP
-            move_location = [move_from[0], move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move left one step if red piece is not already there
-            if move_value[1] != "R":
-                possible_moves.append(move_location)        
-        else:
-            # 01. MOVE FORWARD ONE STEP
-            move_location = [move_from[0] - 1, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move forward one step: Check if blue piece is not already there
-            if move_value[1] != "B":
-                possible_moves.append(move_location)
-                
-            # 02. MOVE RIGHT ONE STEP
-            move_location = [move_from[0], move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move one step right if  blue piece is not already there
-            if move_value[1] != "B":
-                possible_moves.append(move_location)
-
-            # 03. MOVE LEFT ONE STEP
-            move_location = [move_from[0], move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move left one step if blue piece is not already there
-            if move_value[1] != "B":
-                possible_moves.append(move_location)
-                
-        # If there's a possible move, return True. False otherwise 
-        for move in possible_moves:
-            if move_to == move:
-                return True
-        # If no match was found, move was not legal, return False
-        return False  
-    
-    # General Piece 
-    def general(self, move_from, move_to, player):
-        """returns true if general move is legal, false otherwise"""
-        possible_moves = []
-        
-        if player == "R":
-            # 01. move forward one step
-            move_location = [move_from[0] + 1, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move forward one step: Check if move is in palace and a red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-            
-            # 02. move backwards one step
-            move_location = [move_from[0] - 1, move_from[1]]
-            # Catch list index out of range errors
-            if move_location[0] > 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # Move one step backwards if move is in palace and a red piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "R":
-                    possible_moves.append(move_location)
-
-            # 03. move right one step
-            move_location = [move_from[0], move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move one step right if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-
-            # 04. move left one step
-            move_location = [move_from[0], move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move left one step if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-
-            # 05. move diagonally up-right
-            move_location = [move_from[0] + 1, move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up-right if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value != "R":
-                possible_moves.append(move_location)
-
-            # 06. move diagonally up-left
-            move_location = [move_from[0] + 1, move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up-left if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-
-            # 07. move diagonally down-right
-            move_location = [move_from[0] - 1, move_from[1] + 1]
-            if move_location[0] > 0:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # move up-left if move is in palace and red piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "R":
-                    possible_moves.append(move_location)
-
-            # 08. move diagonally down-left
-            move_location = [move_from[0] - 1, move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up-left if move is in palace and red piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "R":
-                possible_moves.append(move_location)
-
-        else:
-            # 01. move forward one step
-            move_location = [move_from[0] - 1, move_from[1]]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move forward one step: Check if move is in palace and a blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-            
-            # 02. move backwards one step
-            move_location = [move_from[0] + 1, move_from[1]]
-            # Catch list index out of range errors
-            if move_location[0] < 9:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # Move one step backwards if move is in palace and blue piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "B":
-                    possible_moves.append(move_location)
-
-            # 03. move right one step
-            move_location = [move_from[0], move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move one step right if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-
-            # 04. move left one step
-            move_location = [move_from[0], move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # Move left one step if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-
-            # 05. move diagonally up-right
-            move_location = [move_from[0] - 1, move_from[1] + 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up right if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-
-            # 06. move diagonally up-left
-            move_location = [move_from[0] - 1, move_from[1] - 1]
-            move_value = self._board[move_location[0]][move_location[1]]
-            # move up left if move is in palace and blue piece is not already there
-            if self.in_palace(move_location) == True and move_value[1] != "B":
-                possible_moves.append(move_location)
-
-            # 07. move diagonally down-right
-            move_location = [move_from[0] + 1, move_from[1] + 1]
-            # Check if move is within range
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # move up left if move is in palace and blue piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "B":
-                    possible_moves.append(move_location)
-
-            # 08. move diagonally down-left
-            move_location = [move_from[0] + 1, move_from[1] - 1]
-            if move_location[0] < 10:
-                move_value = self._board[move_location[0]][move_location[1]]
-                # move up left if move is in palace and blue piece is not already there
-                if self.in_palace(move_location) == True and move_value[1] != "B":
-                    possible_moves.append(move_location)
-        
-        # If there's a possible move, return True. False otherwise 
-        for move in possible_moves:
-            if move_to == move:
-                return True
-        # If no match was found, move was not legal, return False
-        return False  
-        
     def print_board(self):
-        """prints out the current state of the game board"""
-        for space in range(0, len(self._board)):
-            print(self._board[space])
-
-
+        """Prints the board. Blue pieces are capitals, Red pieces are lowercase."""
+        print("     " + " ".join("abcdefghi"))
+        for row in range(ROWS):
+            cells = []
+            for col in range(COLUMNS):
+                piece = self._board.get((row, col))
+                letter = LETTERS[piece[1]] if piece else "."
+                cells.append(letter if piece and piece[0] == "B" else letter.lower())
+            print(f"{row + 1:>3}  " + " ".join(cells))
